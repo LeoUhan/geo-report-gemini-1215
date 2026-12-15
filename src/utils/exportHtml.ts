@@ -172,7 +172,7 @@ export function buildStandaloneReportHtml(
       <div class="hero-kicker">${escapeHtml(tierMeta.label)} · 内容版本 ${escapeHtml(snapshot.version)} · 数据版本 ${escapeHtml(batch.dataVersion)}</div>
       <h1>${escapeHtml(report.title)}</h1>
       <p class="hero-lead">${escapeHtml(snapshot.serviceDelivery.executiveSummary)}</p>
-      <div class="hero-meta">品牌：${escapeHtml(batch.brandName)} · 市场：${escapeHtml(batch.market)} / ${escapeHtml(batch.language)} · 批次：${escapeHtml(batch.id)}（${batch.samplingRuns} 次采样 · ${escapeHtml(batch.credibilityTier)}） · 确认人：${escapeHtml(snapshot.confirmedBy ?? report.ownerName)}</div>
+      <div class="hero-meta">品牌：${escapeHtml(batch.brandName)} · 市场：${escapeHtml(batch.market)} / ${escapeHtml(batch.language)} · 覆盖平台：${escapeHtml(batch.platformMetrics.map((p) => p.platformLabel).join('、'))} · 批次：${escapeHtml(batch.id)}（${batch.samplingRuns} 次采样 · ${escapeHtml(batch.credibilityTier)}） · 确认人：${escapeHtml(snapshot.confirmedBy ?? report.ownerName)}</div>
     </div>
 
     <div class="section">

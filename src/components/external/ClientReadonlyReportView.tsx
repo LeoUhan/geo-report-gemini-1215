@@ -291,6 +291,13 @@ export const ClientReadonlyReportView: React.FC = () => {
                   <div className="pt-2 flex flex-wrap items-center gap-x-4 gap-y-2 text-xs text-[#DCE6FF] font-mono">
                     <span>市场：{batch.market} / {batch.language}</span>
                     <span className="text-white/25">·</span>
+                    <span>
+                      覆盖平台：
+                      {batch.platformMetrics.length > 0
+                        ? batch.platformMetrics.map((p) => p.platformLabel).join('、')
+                        : '暂无'}
+                    </span>
+                    <span className="text-white/25">·</span>
                     <span>数据版本：{batch.dataVersion}</span>
                     <span className="text-white/25">·</span>
                     <span>发布日期：{activeSnapshot.publishedAt ?? activeSnapshot.createdAt}</span>

@@ -1,5 +1,6 @@
 import React, { useMemo, useState } from 'react';
 import {
+  AlertCircle,
   ArrowDownRight,
   Award,
   CheckCircle2,
@@ -29,6 +30,7 @@ import type {
   OptimizationFocusItem,
   PersonaMetricItem,
   PlatformMetricItem,
+  QuestionItem,
   RawAnswerEvidence,
   ReportVersionSnapshot,
   SentimentKeywordStat,
@@ -329,7 +331,7 @@ export const ReportModulesRenderer: React.FC<ReportModulesRendererProps> = ({
 }) => {
   const [selectedEvidence, setSelectedEvidence] = useState<RawAnswerEvidence | null>(null);
   const [platformFilter, setPlatformFilter] = useState<string>('ALL');
-  const [personaFilter, setPersonaFilter] = useState<string>('ALL');
+  const [keywordFilter, setKeywordFilter] = useState<string>('ALL');
   const [questionSearch, setQuestionSearch] = useState<string>('');
   const [sentimentFilter, setSentimentFilter] = useState<'ALL' | '正面' | '负面'>('ALL');
   const [showMetricDefs, setShowMetricDefs] = useState(true);
@@ -340,14 +342,38 @@ export const ReportModulesRenderer: React.FC<ReportModulesRendererProps> = ({
   const m = batch.overviewMetrics;
   const tierMeta = REPORT_TIER_META[report.tier];
   const isOpsEditable = editable && report.tier === 'OPS_DEEP';
-  const isFiltered = platformFilter !== 'ALL' || personaFilter !== 'ALL';
+  const isFiltered = platformFilter !== 'ALL' || keywordFilter !== 'ALL';
 
   const resetFilters = () => {
     setPlatformFilter('ALL');
-    setPersonaFilter('ALL');
+    setKeywordFilter('ALL');
     setFocusPriorityFilter('ALL');
     setFocusDomainFilter('ALL');
   };
+
+  // Map questionId -> QuestionItem so every evidence strictly links back to its keywords & question
+  const questionByIdMap = useMemo(() => {
+    const map = new Map<string, QuestionItem>();
+    batch.questions.forEach((q) => map.set(q.id, q));
+    return map;
+  }, [batch.questions]);
+
+  // Deduplicated keyword list strictly derived from batch.questions
+  const availableKeywords = useMemo(() => {
+    const countMap = new Map<string, number>();
+    batch.questions.forEach((q) => {
+      const seenInQ = new Set<string>();
+      q.keywords.forEach((rawKw) => {
+        const kw = rawKw.trim();
+        if (!kw || seenInQ.has(kw)) return;
+        seenInQ.add(kw);
+        countMap.set(kw, (countMap.get(kw) ?? 0) + 1);
+      });
+    });
+    return Array.from(countMap.entries())
+      .map(([keyword, questionCount]) => ({ keyword, questionCount }))
+      .sort((a, b) => b.questionCount - a.questionCount || a.keyword.localeCompare(b.keyword));
+  }, [batch.questions]);
 
   // Full dropdown options including standard overseas platforms (marking uncollected ones)
   const platformFilterOptions = useMemo(() => {
@@ -384,31 +410,32 @@ export const ReportModulesRenderer: React.FC<ReportModulesRendererProps> = ({
   }, [platformFilter, platformFilterOptions]);
 
   const activeSliceTitle = useMemo(() => {
-    if (!isFiltered) return `${batch.market}/${batch.language} · 全部海外引擎（${batch.platformMetrics.length} 个）`;
+    if (!isFiltered) {
+      const names = batch.platformMetrics.map((p) => p.platformLabel).join(' / ');
+      return `${batch.market}/${batch.language} · ${names || '全部海外引擎'}`;
+    }
     const parts: string[] = [];
     if (platformFilter !== 'ALL') parts.push(activePlatformLabel);
-    if (personaFilter !== 'ALL') parts.push(personaFilter);
+    if (keywordFilter !== 'ALL') parts.push(`关键词「${keywordFilter}」`);
     return parts.join(' × ');
-  }, [isFiltered, batch.market, batch.language, batch.platformMetrics.length, platformFilter, activePlatformLabel, personaFilter]);
+  }, [isFiltered, batch.market, batch.language, batch.platformMetrics, platformFilter, activePlatformLabel, keywordFilter]);
 
   const activePlatformMetric = useMemo(() => {
     if (platformFilter === 'ALL') return null;
     return batch.platformMetrics.find((p) => p.platform === platformFilter) ?? null;
   }, [batch.platformMetrics, platformFilter]);
 
-  const activePersonaMetric = useMemo(() => {
-    if (personaFilter === 'ALL') return null;
-    return batch.personaMetrics.find((p) => p.persona === personaFilter) ?? null;
-  }, [batch.personaMetrics, personaFilter]);
-
-  // STRICT filtered raw evidences (NEVER falls back to full batch!)
+  // STRICT filtered raw evidences by Platform × Keyword (NEVER falls back to full batch!)
   const filteredEvidences = useMemo(() => {
     return batch.evidences.filter((ev) => {
       if (platformFilter !== 'ALL' && ev.platform !== platformFilter) return false;
-      if (personaFilter !== 'ALL' && ev.persona !== personaFilter) return false;
+      if (keywordFilter !== 'ALL') {
+        const linkedQ = questionByIdMap.get(ev.questionId);
+        if (!linkedQ || !linkedQ.keywords.some((kw) => kw.trim() === keywordFilter)) return false;
+      }
       return true;
     });
-  }, [batch.evidences, platformFilter, personaFilter]);
+  }, [batch.evidences, platformFilter, keywordFilter, questionByIdMap]);
 
   const mentionedFilteredEvidences = useMemo(
     () => filteredEvidences.filter((ev) => ev.isMentioned === 1),
@@ -447,7 +474,7 @@ export const ReportModulesRenderer: React.FC<ReportModulesRendererProps> = ({
     const top3 = Math.round((filteredEvidences.filter((e) => e.top3 === 1).length / n) * 100);
     const top5 = Math.round((filteredEvidences.filter((e) => e.top5 === 1).length / n) * 100);
     const totalCalls =
-      platformFilter !== 'ALL' && personaFilter === 'ALL' && activePlatformMetric
+      platformFilter !== 'ALL' && keywordFilter === 'ALL' && activePlatformMetric
         ? activePlatformMetric.sampleCount
         : n;
     return { top1Rate: top1, top3Rate: top3, top5Rate: top5, totalCalls };
@@ -459,7 +486,7 @@ export const ReportModulesRenderer: React.FC<ReportModulesRendererProps> = ({
     batch.totalPlannedCalls,
     filteredEvidences,
     platformFilter,
-    personaFilter,
+    keywordFilter,
     activePlatformMetric,
   ]);
 
@@ -528,9 +555,11 @@ export const ReportModulesRenderer: React.FC<ReportModulesRendererProps> = ({
       }
     }
 
-    if (platformFilter !== 'ALL' && personaFilter === 'ALL' && activePlatformMetric) {
+    if (platformFilter !== 'ALL' && keywordFilter === 'ALL' && activePlatformMetric) {
       const sovFactor = m.mentionRate > 0 ? activePlatformMetric.mentionRate / m.mentionRate : 0;
       const sliceSov = Math.min(100, Math.round(m.sov * sovFactor));
+      const linkedQCount = new Set(filteredEvidences.map((e) => e.questionId)).size;
+      const linkedPersonaCount = new Set(filteredEvidences.map((e) => e.persona)).size;
       return {
         hasData: true,
         mentionRate: activePlatformMetric.mentionRate,
@@ -545,36 +574,14 @@ export const ReportModulesRenderer: React.FC<ReportModulesRendererProps> = ({
         avgSentimentScore: sliceAvgSentimentScore,
         validAnswerRate: batch.validAnswerRate,
         sampleCount: activePlatformMetric.sampleCount,
-        sliceLabel: `${activePlatformMetric.platformLabel} · 样本 ${activePlatformMetric.sampleCount} 次（明细 ${n} 条）`,
-      };
-    }
-
-    if (platformFilter === 'ALL' && personaFilter !== 'ALL' && activePersonaMetric) {
-      const mentionRate = activePersonaMetric.sufficientData ? activePersonaMetric.mentionRate : evMention;
-      const recommendRate = activePersonaMetric.sufficientData ? activePersonaMetric.recommendRate : evRecommend;
-      const avgRank = activePersonaMetric.sufficientData ? activePersonaMetric.avgRank : evAvgRank;
-      const sovFactor = m.mentionRate > 0 ? mentionRate / m.mentionRate : 0;
-      const sliceSov = Math.min(100, Math.round(m.sov * sovFactor));
-      return {
-        hasData: true,
-        mentionRate,
-        recommendRate,
-        avgRank,
-        officialCitationRate: evOfficial,
-        sov: sliceSov,
-        top1Rate: sliceRankRates.top1Rate,
-        top3Rate: sliceRankRates.top3Rate,
-        top5Rate: sliceRankRates.top5Rate,
-        factAccuracyRate: sliceFactAcc,
-        avgSentimentScore: sliceAvgSentimentScore,
-        validAnswerRate: batch.validAnswerRate,
-        sampleCount: n,
-        sliceLabel: `${activePersonaMetric.persona} · ${activePersonaMetric.questionCount} 道监测题（明细 ${n} 条）`,
+        sliceLabel: `${activePlatformMetric.platformLabel} · 关联 ${linkedQCount} 题 / ${linkedPersonaCount} 类人设（采样 ${activePlatformMetric.sampleCount} 次）`,
       };
     }
 
     const sovFactor = m.mentionRate > 0 ? evMention / m.mentionRate : 0;
     const sliceSov = Math.min(100, Math.round(m.sov * sovFactor));
+    const linkedQCount = new Set(filteredEvidences.map((e) => e.questionId)).size;
+    const linkedPersonaCount = new Set(filteredEvidences.map((e) => e.persona)).size;
     return {
       hasData: true,
       mentionRate: evMention,
@@ -589,7 +596,7 @@ export const ReportModulesRenderer: React.FC<ReportModulesRendererProps> = ({
       avgSentimentScore: sliceAvgSentimentScore,
       validAnswerRate: 100,
       sampleCount: n,
-      sliceLabel: `${activeSliceTitle} · 命中 ${n} 条原始样本`,
+      sliceLabel: `${activeSliceTitle} · 关联 ${linkedQCount} 题 / ${linkedPersonaCount} 类人设（明细 ${n} 条）`,
     };
   }, [
     isFiltered,
@@ -601,9 +608,8 @@ export const ReportModulesRenderer: React.FC<ReportModulesRendererProps> = ({
     activeSliceTitle,
     filteredEvidences,
     platformFilter,
-    personaFilter,
+    keywordFilter,
     activePlatformMetric,
-    activePersonaMetric,
     sliceRankRates,
     sliceAvgSentimentScore,
   ]);
@@ -613,7 +619,7 @@ export const ReportModulesRenderer: React.FC<ReportModulesRendererProps> = ({
     if (!isFiltered) return batch.platformMetrics;
     if (!sliceHasData) return [];
 
-    if (platformFilter !== 'ALL' && personaFilter === 'ALL') {
+    if (platformFilter !== 'ALL' && keywordFilter === 'ALL') {
       return activePlatformMetric ? [activePlatformMetric] : [];
     }
 
@@ -649,16 +655,12 @@ export const ReportModulesRenderer: React.FC<ReportModulesRendererProps> = ({
       });
     });
     return result;
-  }, [isFiltered, sliceHasData, batch.platformMetrics, platformFilter, personaFilter, activePlatformMetric, filteredEvidences]);
+  }, [isFiltered, sliceHasData, batch.platformMetrics, platformFilter, keywordFilter, activePlatformMetric, filteredEvidences]);
 
-  // STRICT filtered persona metrics
+  // STRICT filtered persona metrics: shows ALL buyer personas linked under the selected Platform × Keyword
   const filteredPersonaMetrics = useMemo<PersonaMetricItem[]>(() => {
     if (!isFiltered) return batch.personaMetrics;
     if (!sliceHasData) return [];
-
-    if (platformFilter === 'ALL' && personaFilter !== 'ALL') {
-      return batch.personaMetrics.filter((p) => p.persona === personaFilter);
-    }
 
     const grouped = new Map<string, RawAnswerEvidence[]>();
     filteredEvidences.forEach((ev) => {
@@ -668,7 +670,6 @@ export const ReportModulesRenderer: React.FC<ReportModulesRendererProps> = ({
     });
 
     return batch.personaMetrics
-      .filter((p) => (personaFilter === 'ALL' ? true : p.persona === personaFilter))
       .filter((p) => grouped.has(p.persona))
       .map((p) => {
         const list = grouped.get(p.persona)!;
@@ -693,13 +694,13 @@ export const ReportModulesRenderer: React.FC<ReportModulesRendererProps> = ({
           sufficientData: true,
           gapSummary:
             mentionRate === 0
-              ? `在 ${activePlatformLabel} 引擎下该角色未命中本品（isMentioned=0），需补强对应场景问答与外部背书。`
+              ? `在「${activeSliceTitle}」范围下该采购角色未命中本品（isMentioned=0），需补强对应关键词与场景的外部权威背书。`
               : recommendRate < mentionRate
-              ? `在 ${activePlatformLabel} 引擎下已获提及但推荐转化偏低，需强化结构化证据与案例。`
-              : `在 ${activePlatformLabel} 引擎下获得明确推荐（平均位次 ${avgRank ? `#${avgRank}` : '无位次'}）。`,
+              ? `在「${activeSliceTitle}」范围下已获提及但推荐转化偏低，需针对该角色关切补充结构化证据与案例。`
+              : `在「${activeSliceTitle}」范围下获得明确推荐（平均位次 ${avgRank ? `#${avgRank}` : '无位次'}），可作为核心标杆场景巩固。`,
         };
       });
-  }, [isFiltered, sliceHasData, batch.personaMetrics, platformFilter, personaFilter, filteredEvidences, activePlatformLabel]);
+  }, [isFiltered, sliceHasData, batch.personaMetrics, filteredEvidences, activeSliceTitle]);
 
   const purchaseStageBreakdown = useMemo(() => {
     const stageOrder = ['认知探索', '方案评估', '供应商筛选', '采购决策'] as const;
@@ -714,7 +715,7 @@ export const ReportModulesRenderer: React.FC<ReportModulesRendererProps> = ({
     });
   }, [filteredPersonaMetrics]);
 
-  // STRICT filtered questions
+  // STRICT filtered questions by Platform × Keyword × inline search
   const filteredQuestions = useMemo(() => {
     if (isFiltered && !sliceHasData) return [];
     const q = questionSearch.trim().toLowerCase();
@@ -722,7 +723,9 @@ export const ReportModulesRenderer: React.FC<ReportModulesRendererProps> = ({
       platformFilter !== 'ALL' ? new Set(filteredEvidences.map((ev) => ev.questionId)) : null;
 
     return batch.questions.filter((item) => {
-      if (personaFilter !== 'ALL' && item.persona !== personaFilter) return false;
+      if (keywordFilter !== 'ALL' && !item.keywords.some((kw) => kw.trim() === keywordFilter)) {
+        return false;
+      }
       if (allowedQIds && !allowedQIds.has(item.id)) return false;
       if (!q) return true;
       return (
@@ -731,7 +734,25 @@ export const ReportModulesRenderer: React.FC<ReportModulesRendererProps> = ({
         item.persona.toLowerCase().includes(q)
       );
     });
-  }, [isFiltered, sliceHasData, batch.questions, personaFilter, platformFilter, filteredEvidences, questionSearch]);
+  }, [isFiltered, sliceHasData, batch.questions, keywordFilter, platformFilter, filteredEvidences, questionSearch]);
+
+  // All linked questions & keywords strictly under the active Platform × Keyword scope (independent of Module 6 search box)
+  const sliceLinkedQuestions = useMemo(() => {
+    if (!sliceHasData) return [];
+    const linkedIds = new Set(filteredEvidences.map((ev) => ev.questionId));
+    return batch.questions.filter((q) => linkedIds.has(q.id));
+  }, [sliceHasData, filteredEvidences, batch.questions]);
+
+  const sliceLinkedKeywords = useMemo(() => {
+    const set = new Set<string>();
+    sliceLinkedQuestions.forEach((q) => {
+      q.keywords.forEach((kw) => {
+        const clean = kw.trim();
+        if (clean) set.add(clean);
+      });
+    });
+    return Array.from(set);
+  }, [sliceLinkedQuestions]);
 
   // STRICT filtered source domains
   const filteredSourceDomains = useMemo<SourceDomainMetricItem[]>(() => {
@@ -926,108 +947,196 @@ export const ReportModulesRenderer: React.FC<ReportModulesRendererProps> = ({
     return { strengths, gaps };
   }, [filteredCompetitorMetrics, isFiltered, activeSliceTitle]);
 
-  // Strictly scoped slice conclusions & next-step recommendations
+  // Comprehensive multi-dimensional conclusions & recommendations strictly scoped to ALL linked keywords, questions, personas, sources & sentiment
   const sliceDynamicNarrative = useMemo(() => {
     if (!isFiltered || !sliceHasData) return null;
 
     const n = filteredEvidences.length;
     const posCount = mentionedFilteredEvidences.filter((e) => e.sentiment === 1).length;
     const negCount = mentionedFilteredEvidences.filter((e) => e.sentiment === -1).length;
+    const neutralRecList = mentionedFilteredEvidences.filter((e) => e.recommendTendency === 0);
     const factErrList = mentionedFilteredEvidences.filter((e) => e.factStatus === -1);
     const unmentionedList = filteredEvidences.filter((e) => e.isMentioned === 0);
     const unCitedList = filteredEvidences.filter((e) => e.isOfficialCited === 0);
-    const topDomain = filteredSourceDomains[0];
+    const topDomains = filteredSourceDomains.slice(0, 3);
+    const topDomain = topDomains[0];
 
-    const summary = `【${activeSliceTitle} 专项切片结论】当前切片命中 ${n} 条原始回答明细（对应采样规模 ${displayKpis.sampleCount} 次）：${batch.brandName} 品牌提及率 ${displayKpis.mentionRate}%、AI 推荐率 ${displayKpis.recommendRate}%、官网直接引用率 ${displayKpis.officialCitationRate}%，平均位次 ${displayKpis.avgRank !== null ? `#${displayKpis.avgRank}` : '无位次'}${displayKpis.avgSentimentScore !== null ? `，舆情打分均值 ${displayKpis.avgSentimentScore} 分` : '（未提及样本舆情为 NULL）'}。`;
+    const linkedKwPreview =
+      sliceLinkedKeywords.length > 0
+        ? `${sliceLinkedKeywords.slice(0, 4).join('、')}${
+            sliceLinkedKeywords.length > 4 ? ` 等 ${sliceLinkedKeywords.length} 个核心关键词` : ''
+          }`
+        : '当前关联监测词';
+    const linkedPlatformNames = filteredPlatformMetrics.map((p) => p.platformLabel).join('、') || activePlatformLabel;
+    const linkedPersonaNames = filteredPersonaMetrics.map((p) => p.persona);
+    const sortedPersonas = [...filteredPersonaMetrics].sort(
+      (a, b) => b.recommendRate - a.recommendRate || b.mentionRate - a.mentionRate,
+    );
+    const bestPersona = sortedPersonas[0];
+    const weakestPersona = sortedPersonas[sortedPersonas.length - 1];
 
-    const attributionParts: string[] = [];
+    const selfComp = filteredCompetitorMetrics.find((c) => c.isSelf);
+    const topRival = filteredCompetitorMetrics
+      .filter((c) => !c.isSelf)
+      .sort((a, b) => b.mentionRate - a.mentionRate)[0];
+
+    const posKwSample = filteredSentimentKeywords
+      .filter((k) => k.polarity === '正面')
+      .slice(0, 3)
+      .map((k) => k.keyword)
+      .join('、');
+    const negKwSample = filteredSentimentKeywords
+      .filter((k) => k.polarity === '负面')
+      .slice(0, 3)
+      .map((k) => k.keyword)
+      .join('、');
+
+    // Rich, comprehensive multi-paragraph executive summary covering Platform × Keywords × Questions × Personas × Competitors
+    const summaryLines: string[] = [
+      `1. 联动监测全景：在「${activeSliceTitle}」范围下，本报告已完整联动 ${linkedPlatformNames} 下的 ${sliceLinkedQuestions.length} 道监测问题、${sliceLinkedKeywords.length} 个关联关键词（${linkedKwPreview}）及 ${linkedPersonaNames.length} 类采购角色（${linkedPersonaNames.join('、') || '暂无'}），对应采样规模 ${displayKpis.sampleCount} 次（原始回答明细 ${n} 条）。`,
+      `2. 核心指标与竞品站位：${batch.brandName} 综合品牌提及率达 ${displayKpis.mentionRate}%、AI 推荐率 ${displayKpis.recommendRate}%、Top3 占比 ${displayKpis.top3Rate}%、官网直接引用率 ${displayKpis.officialCitationRate}%，平均推荐位次 ${displayKpis.avgRank !== null ? `#${displayKpis.avgRank}` : '暂无明确位次'}${
+        selfComp && topRival
+          ? `；相对声量（SOV）为 ${selfComp.sov}%，与头部竞品 ${topRival.name}（批次提及率 ${topRival.mentionRate}%）对比处于${
+              selfComp.mentionRate >= topRival.mentionRate ? '领跑态势' : '追赶窗口期'
+            }。`
+          : '。'
+      }`,
+      bestPersona
+        ? weakestPersona && weakestPersona.persona !== bestPersona.persona
+          ? `3. 人设与问题分化：在已关联的 ${linkedPersonaNames.length} 类买家人设中，「${bestPersona.persona}」表现最优（提及 ${bestPersona.mentionRate}% / 推荐 ${bestPersona.recommendRate}%），而「${weakestPersona.persona}」为当前薄弱环节（提及 ${weakestPersona.mentionRate}% / 推荐 ${weakestPersona.recommendRate}%），不同采购角色与问题场景之间存在明显转化落差。`
+          : `3. 人设与场景表现：当前范围内主要聚焦「${bestPersona.persona}」决策场景（关联 ${bestPersona.questionCount} 题），品牌提及率 ${bestPersona.mentionRate}%、推荐率 ${bestPersona.recommendRate}%${
+              displayKpis.avgSentimentScore !== null ? `，舆情打分均值 ${displayKpis.avgSentimentScore} 分` : ''
+            }。`
+        : '',
+    ].filter(Boolean);
+
+    // Comprehensive 4-dimension root-cause attribution
+    const attributionLines: string[] = [];
+
+    // 1) Keyword & question exposure gaps
     if (unmentionedList.length > 0) {
-      attributionParts.push(
-        `有 ${unmentionedList.length} 条回答未提及本品（isMentioned=0，如「${unmentionedList[0].persona}」相关提问），核心归因为该场景下缺少高权重外部评测与本地化服务背书。`,
+      const sampleEv = unmentionedList[0];
+      const sampleQ = questionByIdMap.get(sampleEv.questionId);
+      const sampleKws = sampleQ?.keywords.slice(0, 2).join(' / ');
+      attributionLines.push(
+        `① 关键词与问题盲区：在关联的 ${n} 条回答明细中，有 ${unmentionedList.length} 条未提及本品（isMentioned=0），集中在「${sampleEv.persona}」关注的「${sampleKws || sampleEv.questionText}」等提问方向，反映对应细分词与业务场景下公开对比依据及本地化背书不足。`,
+      );
+    } else if (neutralRecList.length > 0) {
+      const sampleEv = neutralRecList[0];
+      const sampleQ = questionByIdMap.get(sampleEv.questionId);
+      attributionLines.push(
+        `① 提及转推荐瓶颈：本范围内品牌均获提及，但有 ${neutralRecList.length} 条回答推荐倾向停留在中性（recommendTendency=0，如「${sampleEv.persona}」涉及「${sampleQ?.keywords[0] ?? '核心选型'}」的问题），核心原因为缺少可量化交付 SLA、认证或 TCO 对比证据。`,
+      );
+    } else {
+      attributionLines.push(
+        `① 关键词与问题覆盖稳健：当前范围内关联的 ${sliceLinkedQuestions.length} 道问题与 ${sliceLinkedKeywords.length} 个关键词均已实现有效提及与正向推荐，核心选型入口覆盖完整。`,
       );
     }
+
+    // 2) Source authority & official citation
+    if (topDomains.length > 0) {
+      const domainListStr = topDomains.map((d) => `${d.domain}（${d.citationCount}次）`).join('、');
+      attributionLines.push(
+        unCitedList.length > 0 && displayKpis.officialCitationRate < 55
+          ? `② 信源结构与官网权威度：当前官网直接引用率偏低（${displayKpis.officialCitationRate}%），AI 回答主要依赖 ${domainListStr} 等外部信源构建认知，官网产品参数页与 FAQ 结构化引用承接不足。`
+          : `② 信源结构稳固：官网直接引用率达 ${displayKpis.officialCitationRate}%，并与 ${domainListStr} 等高频信源共同构成支撑，建议持续同步最新版本参数与案例。`,
+      );
+    }
+
+    // 3) Sentiment & fact verification
     if (factErrList.length > 0) {
-      attributionParts.push(
-        `检出 ${factErrList.length} 条事实错误（factSubStatus: ${factErrList[0].factSubStatus}，${factErrList[0].factReason ?? '存在过时或冲突信息'}），需优先纠偏过时第三方信息源。`,
+      attributionLines.push(
+        `③ 舆情与事实风险：检出 ${factErrList.length} 条事实核验异常（${factErrList[0].factSubStatus ?? 'conflict/outdated'}：${factErrList[0].factReason ?? '存在与官方最新口径不符的信息'}），${
+          negKwSample ? `同时命中负面语义词「${negKwSample}」` : '直接拉低推荐置信度'
+        }，需列为首轮纠偏重点。`,
       );
-    }
-    if (unCitedList.length > 0 && displayKpis.officialCitationRate < 50) {
-      attributionParts.push(
-        `官网直接引用率仅 ${displayKpis.officialCitationRate}%，回答信源高度依赖 ${topDomain ? topDomain.domain : '第三方行业目录'} 等外部站点，品牌官网权威度待补强。`,
-      );
-    }
-    if (attributionParts.length === 0) {
-      attributionParts.push(
-        `本切片表现稳健，正面回答 ${posCount} 条、负面 ${negCount} 条${topDomain ? `，核心高频信源为 ${topDomain.domain}（引用 ${topDomain.citationCount} 次）` : ''}，建议持续保持高频更新与结构化引用。`,
+    } else if (mentionedFilteredEvidences.length > 0) {
+      attributionLines.push(
+        `③ 舆情口碑与事实核验：已提及样本中正面 ${posCount} 条、负面 ${negCount} 条，平均 sentimentScore 为 ${displayKpis.avgSentimentScore ?? '—'} 分${
+          posKwSample ? `（正向标签聚焦「${posKwSample}」` : ''
+        }${negKwSample ? `，负面关注点集中在「${negKwSample}」` : ''}${
+          posKwSample || negKwSample ? '）' : ''
+        }，暂未发现事实冲突错误。`,
       );
     }
 
-    const overviewNote = `当前切片（${activeSliceTitle}）下品牌提及率 ${displayKpis.mentionRate}%、推荐率 ${displayKpis.recommendRate}%、Top3 占比 ${displayKpis.top3Rate}%。切换回「全部引擎 / 全部六类人设」可恢复完整周期的运营确认结论。`;
+    const overviewNote = `在「${activeSliceTitle}」范围下，关联 ${sliceLinkedQuestions.length} 道监测问题、${sliceLinkedKeywords.length} 个关键词及 ${linkedPersonaNames.length} 类买家人设：综合提及率 ${displayKpis.mentionRate}%、推荐率 ${displayKpis.recommendRate}%、Top3 占比 ${displayKpis.top3Rate}%、官网引用率 ${displayKpis.officialCitationRate}%。如需查看整批全量基准结论，可点击顶部「重置筛选」。`;
 
-    const platformPersonaNote = `本切片覆盖 ${filteredPlatformMetrics.length} 个 AI 引擎与 ${filteredPersonaMetrics.length} 类买家人设：${
+    const platformPersonaNote = `当前范围联动覆盖 ${linkedPlatformNames} 与 ${filteredPersonaMetrics.length} 类采购角色（涉及 ${sliceLinkedQuestions.length} 题 / ${sliceLinkedKeywords.length} 个核心关键词）：${
       filteredPersonaMetrics.length > 0
-        ? filteredPersonaMetrics.map((p) => `${p.persona}（提及 ${p.mentionRate}% / 推荐 ${p.recommendRate}%）`).join('；')
+        ? filteredPersonaMetrics
+            .map(
+              (p) =>
+                `${p.persona}（${p.questionCount}题 · 提及 ${p.mentionRate}% / 推荐 ${p.recommendRate}%${
+                  p.avgRank !== null ? ` / 均位 #${p.avgRank}` : ''
+                }）`,
+            )
+            .join('；')
         : '暂无匹配人设样本'
     }。`;
 
     const sentimentNote =
       mentionedFilteredEvidences.length === 0
-        ? `当前切片下本品未被提及（isMentioned=0），按算法规范 sentiment / sentimentScore / positiveKeywords / negativeKeywords / pos_type / neg_type / factStatus 均为 NULL。`
-        : `本切片已提及样本 ${mentionedFilteredEvidences.length} 条（正面 ${posCount} 条、负面 ${negCount} 条），平均 sentimentScore 为 ${displayKpis.avgSentimentScore ?? '—'} 分，${
+        ? `当前筛选范围下所关联的回答均未提及本品（isMentioned=0），按算法字段口径 sentiment / sentimentScore / positiveKeywords / negativeKeywords / pos_type / neg_type / factStatus 均为 NULL。`
+        : `当前范围已提及样本 ${mentionedFilteredEvidences.length} 条（关联 ${sliceLinkedQuestions.length} 题 / ${linkedPersonaNames.length} 类人设），其中正面 ${posCount} 条、负面 ${negCount} 条，平均 sentimentScore 为 ${displayKpis.avgSentimentScore ?? '—'} 分${
+            posKwSample ? `，高频正向语义词为「${posKwSample}」` : ''
+          }${negKwSample ? `，负面关注词为「${negKwSample}」` : ''}；${
             factErrList.length > 0
-              ? `存在 ${factErrList.length} 条 factStatus=-1 事实错误（${factErrList[0].factSubStatus}），建议立即排入纠偏优先级。`
+              ? `存在 ${factErrList.length} 条 factStatus=-1 事实异常（${factErrList[0].factSubStatus}），建议立即排入纠偏优先级。`
               : '暂未发现 factStatus=-1 事实错误。'
           }`;
 
     const nextActions: Array<{ priority: string; title: string; body: string }> = [];
     if (factErrList.length > 0) {
+      const errQ = questionByIdMap.get(factErrList[0].questionId);
       nextActions.push({
         priority: 'P0 · 紧急纠偏',
-        title: `修复 ${activeSliceTitle} 事实错误信源（${factErrList[0].factSubStatus}）`,
-        body: `针对 factReason 定位的问题（${factErrList[0].factReason ?? '第三方信息过时'}），优先更新官网权威参数页并向对应第三方站点提交勘误稿件。`,
+        title: `修复「${activeSliceTitle}」下「${factErrList[0].persona}」相关事实偏差（${factErrList[0].factSubStatus}）`,
+        body: `围绕关联关键词（${errQ?.keywords.slice(0, 2).join('、') || linkedKwPreview}）及 factReason 定位问题（${factErrList[0].factReason ?? '第三方信息过时'}），优先更新官网权威参数页并向对应第三方站点提交勘误稿件。`,
       });
     }
     if (unmentionedList.length > 0 || displayKpis.mentionRate < 60) {
+      const targetEv = unmentionedList[0] ?? filteredEvidences[0];
+      const targetQ = questionByIdMap.get(targetEv.questionId);
       nextActions.push({
         priority: 'P0 · 曝光补缺',
-        title: `补齐 ${activeSliceTitle} 高意向提问可见性`,
-        body: `围绕本切片未提及（isMentioned=0）或排位靠后的核心业务提问（如「${(unmentionedList[0] ?? filteredEvidences[0]).persona}」视角），产出带实测数据与对比表格的专题页。`,
+        title: `补齐「${activeSliceTitle}」下「${targetEv.persona}」核心问题可见性缺口`,
+        body: `针对未提及（isMentioned=0）或排位靠后的关联关键词（${targetQ?.keywords.join('、') || linkedKwPreview}）与提问场景，在官网及行业高权重媒体补充实测对比表格、认证资质与本地化服务方案。`,
       });
     }
     if (displayKpis.officialCitationRate < 60) {
       nextActions.push({
         priority: 'P1 · 信源提权',
-        title: `提升 ${activeSliceTitle} 官网直接引用率`,
-        body: `当前 isOfficialCited 占比为 ${displayKpis.officialCitationRate}%，建议在官网对应产品与方案页部署结构化 FAQ Schema、技术白皮书下载与本地服务 SLA 说明。`,
+        title: `提升「${activeSliceTitle}」官网直接引用率与结构化信源占比`,
+        body: `当前关联问题官网引用率为 ${displayKpis.officialCitationRate}%（高频外部信源：${topDomains.map((d) => d.domain).join('、') || '行业目录'}），建议在官网核心产品页部署 FAQ Schema、技术白皮书与交付 SLA 说明。`,
       });
     }
     if (negCount > 0) {
-      const negKwsSample = filteredSentimentKeywords
-        .filter((k) => k.polarity === '负面')
-        .map((k) => k.keyword)
-        .slice(0, 3)
-        .join('、');
       nextActions.push({
         priority: 'P1 · 舆情优化',
-        title: `化解 ${activeSliceTitle} 负面关键词扣分点`,
-        body: `聚焦 negativeKeywords（${negKwsSample || '交付与服务边界'}），每消除 1 个负面关键词可提升 sentimentScore 12 分，建议补充透明案例与合规认证证据。`,
+        title: `化解「${activeSliceTitle}」负面语义扣分项`,
+        body: `聚焦 negativeKeywords（${negKwSample || '交付与服务边界'}），每消除 1 个负面关键词可提升 sentimentScore 12 分，建议补充透明客户案例、交期承诺与合规认证依据。`,
       });
     }
     if (nextActions.length < 2) {
       nextActions.push({
         priority: 'P2 · 优势巩固',
-        title: `巩固 ${activeSliceTitle} 领先推荐位次`,
-        body: `当前本切片表现良好（提及 ${displayKpis.mentionRate}% / 推荐 ${displayKpis.recommendRate}%），建议在下一监测周期持续跟踪 ${topDomain ? topDomain.domain : '核心高权信源'} 引用变化并防止竞品反超。`,
+        title: `巩固「${activeSliceTitle}」核心关键词与领先人设推荐位次`,
+        body: `当前范围内关联的 ${sliceLinkedQuestions.length} 题整体表现稳健（提及 ${displayKpis.mentionRate}% / 推荐 ${displayKpis.recommendRate}%），建议持续跟踪 ${topDomain ? topDomain.domain : '核心高权信源'} 引用变化并防止竞品反超。`,
       });
     }
 
     return {
-      summary,
-      attribution: attributionParts.join(' '),
+      summary: summaryLines.join('\n'),
+      attribution: attributionLines.join('\n'),
       overviewNote,
       platformPersonaNote,
       sentimentNote,
       nextActions,
+      linkedQuestionCount: sliceLinkedQuestions.length,
+      linkedKeywords: sliceLinkedKeywords,
+      linkedPersonas: linkedPersonaNames,
+      linkedPlatforms: filteredPlatformMetrics.map((p) => p.platformLabel),
     };
   }, [
     isFiltered,
@@ -1037,7 +1146,12 @@ export const ReportModulesRenderer: React.FC<ReportModulesRendererProps> = ({
     filteredSourceDomains,
     filteredPlatformMetrics,
     filteredPersonaMetrics,
+    filteredCompetitorMetrics,
     filteredSentimentKeywords,
+    sliceLinkedQuestions,
+    sliceLinkedKeywords,
+    questionByIdMap,
+    activePlatformLabel,
     activeSliceTitle,
     displayKpis,
     batch.brandName,
@@ -1066,20 +1180,36 @@ export const ReportModulesRenderer: React.FC<ReportModulesRendererProps> = ({
     snapshot.serviceDelivery.optimizationRecommendations,
   ]);
 
-  // STRICT filtered optimization focus cards when platformFilter or personaFilter is active
+  // STRICT filtered optimization focus cards when platformFilter or keywordFilter is active
   const visibleOptimizationFocusItems = useMemo<OptimizationFocusItem[]>(() => {
     if (!isFiltered) return baseOptimizationFocusItems;
     if (!sliceHasData) return [];
 
+    const linkedPersonaSet = new Set(filteredEvidences.map((ev) => ev.persona));
+    const kwLower = keywordFilter.toLowerCase();
+
     const matched = baseOptimizationFocusItems.filter((item) => {
-      if (platformFilter !== 'ALL' && item.platform !== platformFilter) return false;
-      if (personaFilter !== 'ALL' && item.persona !== personaFilter) return false;
+      if (platformFilter !== 'ALL' && item.platform && item.platform !== platformFilter) {
+        return false;
+      }
+      if (platformFilter !== 'ALL' && !item.platform) {
+        return false;
+      }
+      if (keywordFilter !== 'ALL') {
+        const personaLinked = item.persona ? linkedPersonaSet.has(item.persona) : false;
+        const textLinked =
+          item.problemStatement.toLowerCase().includes(kwLower) ||
+          item.agentMethod.toLowerCase().includes(kwLower);
+        if (!personaLinked && !textLinked) return false;
+      }
       return true;
     });
     if (matched.length > 0) return matched;
 
     // Derive strictly from this slice's real filteredEvidences if no pre-authored focus card matched the exact combo
     if (!sliceDynamicNarrative) return [];
+    const defaultPersona =
+      filteredPersonaMetrics.length === 1 ? filteredPersonaMetrics[0].persona : undefined;
     return sliceDynamicNarrative.nextActions.map((act, idx) => ({
       id: `opt-slice-${idx + 1}`,
       code: `GS-00${idx + 1}`,
@@ -1090,7 +1220,7 @@ export const ReportModulesRenderer: React.FC<ReportModulesRendererProps> = ({
         ? '信源建设'
         : '品牌表现',
       platform: platformFilter !== 'ALL' ? (platformFilter as OptimizationFocusItem['platform']) : undefined,
-      persona: personaFilter !== 'ALL' ? (personaFilter as OptimizationFocusItem['persona']) : undefined,
+      persona: defaultPersona,
       problemStatement: act.title,
       agentMethod: act.body,
     }));
@@ -1099,7 +1229,9 @@ export const ReportModulesRenderer: React.FC<ReportModulesRendererProps> = ({
     sliceHasData,
     baseOptimizationFocusItems,
     platformFilter,
-    personaFilter,
+    keywordFilter,
+    filteredEvidences,
+    filteredPersonaMetrics,
     sliceDynamicNarrative,
   ]);
 
@@ -1278,20 +1410,37 @@ export const ReportModulesRenderer: React.FC<ReportModulesRendererProps> = ({
       {/* ====================================================================
           GLOBAL FILTER RAIL (Strict Cross-Module Slicing)
       ==================================================================== */}
-      <section className="no-print bg-white border border-[#E2E8F0] rounded-[16px] px-6 py-4 shadow-[0_6px_22px_rgba(15,23,42,0.04)] flex flex-col lg:flex-row lg:items-center lg:justify-between gap-4">
-        <div className="space-y-1">
-          <div className="flex flex-wrap items-center gap-3">
+      <section className="no-print bg-white border border-[#E2E8F0] rounded-[16px] px-6 py-3.5 shadow-[0_6px_22px_rgba(15,23,42,0.04)] flex flex-col lg:flex-row lg:items-center lg:justify-between gap-3.5">
+        <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5 min-w-0">
+          <div className="inline-flex items-center gap-1.5 shrink-0">
             <h2 className="text-base font-bold text-[#0B1732] tracking-tight">数据筛选</h2>
-            <span className="text-xs text-slate-500">
-              当前切片：
-              <strong className={`font-semibold ${sliceHasData ? 'text-[#1D56D8]' : 'text-[#D35B67]'}`}>
-                {displayKpis.sliceLabel}
-              </strong>
+            <span className="relative inline-flex items-center group/filtertip">
+              <button
+                type="button"
+                aria-label="查看数据筛选口径说明"
+                className="inline-flex items-center justify-center w-5 h-5 rounded-full text-slate-400 hover:text-[#1D56D8] hover:bg-[#EDF3FF] focus:outline-none focus-visible:ring-2 focus-visible:ring-[#1D56D8]/40 transition-colors cursor-help"
+              >
+                <AlertCircle className="w-3.5 h-3.5" />
+              </button>
+              <div
+                role="tooltip"
+                className="pointer-events-none opacity-0 invisible group-hover/filtertip:opacity-100 group-hover/filtertip:visible group-focus-within/filtertip:opacity-100 group-focus-within/filtertip:visible transition-all duration-150 absolute left-0 top-full mt-2.5 z-40 w-[310px] sm:w-[370px] rounded-xl bg-[#0B1732] text-white p-4 shadow-[0_14px_34px_rgba(11,23,50,0.28)] border border-white/10 text-left"
+              >
+                <div className="absolute -top-1.5 left-2 w-3 h-3 rotate-45 bg-[#0B1732] border-l border-t border-white/10" />
+                <div className="text-xs font-bold text-[#8AA7EE] mb-1.5">数据筛选说明</div>
+                <p className="text-xs text-[#DCE6FF] leading-6 font-normal">
+                  支持按目标 AI 平台与核心关键词对全报告进行联动筛选。切换条件后，报告内的诊断总结、核心指标、买家人设分布、信源引用、舆情表现及优化建议均将基于该范围下所有关联的关键词、问题与人设实时联动更新；若当前条件下暂无对应监测记录，相关模块将如实呈现为空状态，不以全量数据替代。
+                </p>
+              </div>
             </span>
           </div>
-          <p className="text-xs text-slate-500">
-            按海外 AI 引擎与买家人设全局严格联动：所有结论、指标图表、信源、舆情与下一步建议同步切换；无该切片样本时自动置空。
-          </p>
+          <span className="text-slate-300 hidden sm:inline" aria-hidden="true">|</span>
+          <span className="text-xs text-slate-500 min-w-0">
+            当前范围：
+            <strong className={`font-semibold ${sliceHasData ? 'text-[#1D56D8]' : 'text-[#D35B67]'}`}>
+              {displayKpis.sliceLabel}
+            </strong>
+          </span>
         </div>
 
         <div className="flex flex-wrap items-center gap-2.5 shrink-0 text-sm">
@@ -1315,21 +1464,21 @@ export const ReportModulesRenderer: React.FC<ReportModulesRendererProps> = ({
             </select>
           </div>
 
-          {availablePersonas.length > 0 && (
-            <div className="flex items-center gap-2 border border-[#C9D4E5] rounded-[10px] px-3 py-2 bg-[#FBFCFF]">
-              <label htmlFor="geo-persona-filter" className="text-xs text-slate-500 whitespace-nowrap">
-                买家人设
+          {availableKeywords.length > 0 && (
+            <div className="flex items-center gap-2 border border-[#C9D4E5] rounded-[10px] px-3 py-2 bg-[#FBFCFF] max-w-xs sm:max-w-sm">
+              <label htmlFor="geo-keyword-filter" className="text-xs text-slate-500 whitespace-nowrap">
+                关键词
               </label>
               <select
-                id="geo-persona-filter"
-                value={personaFilter}
-                onChange={(e) => setPersonaFilter(e.target.value)}
-                className="bg-transparent text-sm font-bold text-[#0B1732] focus:outline-none cursor-pointer"
+                id="geo-keyword-filter"
+                value={keywordFilter}
+                onChange={(e) => setKeywordFilter(e.target.value)}
+                className="bg-transparent text-sm font-bold text-[#0B1732] focus:outline-none cursor-pointer truncate max-w-[220px]"
               >
-                <option value="ALL">全部六类人设</option>
-                {availablePersonas.map((p) => (
-                  <option key={p.persona} value={p.persona}>
-                    {p.persona}（{p.questionCount}题）
+                <option value="ALL">全部关键词（共 {availableKeywords.length} 个）</option>
+                {availableKeywords.map((kw) => (
+                  <option key={kw.keyword} value={kw.keyword}>
+                    {kw.keyword}（{kw.questionCount}题）
                   </option>
                 ))}
               </select>
@@ -1384,19 +1533,44 @@ export const ReportModulesRenderer: React.FC<ReportModulesRendererProps> = ({
               onReset={resetFilters}
             />
           ) : isFiltered && sliceDynamicNarrative ? (
-            <div className="grid grid-cols-1 lg:grid-cols-2 gap-5">
-              <article className="p-5 rounded-xl bg-[#F4F8FF] border border-[#D4E2FF] space-y-2.5">
-                <div className="text-sm font-bold text-[#0B1732]">切片核心表现结论</div>
-                <p className="text-sm text-[#1E2E4A] leading-7 whitespace-pre-wrap">
-                  {sliceDynamicNarrative.summary}
-                </p>
-              </article>
-              <article className="p-5 rounded-xl bg-[#F8FAFC] border border-[#DFE6F0] space-y-2.5">
-                <div className="text-sm font-bold text-[#0B1732]">切片问题诊断与归因</div>
-                <p className="text-sm text-[#243553] leading-7 whitespace-pre-wrap">
-                  {sliceDynamicNarrative.attribution}
-                </p>
-              </article>
+            <div className="space-y-4">
+              {/* Linked Scope Overview Strip: shows all linked platforms, keywords, questions & buyer personas */}
+              <div className="rounded-xl border border-[#E2E8F0] bg-[#FAFBFD] px-5 py-3.5 grid grid-cols-1 md:grid-cols-3 gap-3 text-xs">
+                <div>
+                  <span className="text-slate-400 block mb-0.5">联动关联关键词（{sliceDynamicNarrative.linkedKeywords.length} 个）</span>
+                  <span className="font-semibold text-[#0F172A] leading-relaxed">
+                    {sliceDynamicNarrative.linkedKeywords.slice(0, 5).join(' · ')}
+                    {sliceDynamicNarrative.linkedKeywords.length > 5 ? ` 等 ${sliceDynamicNarrative.linkedKeywords.length} 个` : ''}
+                  </span>
+                </div>
+                <div>
+                  <span className="text-slate-400 block mb-0.5">联动买家人设（{sliceDynamicNarrative.linkedPersonas.length} 类）</span>
+                  <span className="font-semibold text-[#0F172A] leading-relaxed">
+                    {sliceDynamicNarrative.linkedPersonas.join(' · ') || '暂无'}
+                  </span>
+                </div>
+                <div>
+                  <span className="text-slate-400 block mb-0.5">联动监测问题与平台</span>
+                  <span className="font-semibold text-[#0F172A] font-mono tabular-nums">
+                    {sliceDynamicNarrative.linkedQuestionCount} 道问题 · {sliceDynamicNarrative.linkedPlatforms.join(' / ')}
+                  </span>
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 lg:grid-cols-2 gap-5">
+                <article className="p-5 rounded-xl bg-[#F4F8FF] border border-[#D4E2FF] space-y-2.5">
+                  <div className="text-sm font-bold text-[#0B1732]">核心结论策略（全维度联动汇总）</div>
+                  <p className="text-sm text-[#1E2E4A] leading-7 whitespace-pre-wrap">
+                    {sliceDynamicNarrative.summary}
+                  </p>
+                </article>
+                <article className="p-5 rounded-xl bg-[#F8FAFC] border border-[#DFE6F0] space-y-2.5">
+                  <div className="text-sm font-bold text-[#0B1732]">核心问题诊断与归因（关键词 / 人设 / 信源 / 舆情）</div>
+                  <p className="text-sm text-[#243553] leading-7 whitespace-pre-wrap">
+                    {sliceDynamicNarrative.attribution}
+                  </p>
+                </article>
+              </div>
             </div>
           ) : (
             <div className="grid grid-cols-1 lg:grid-cols-2 gap-5">
@@ -1993,13 +2167,7 @@ export const ReportModulesRenderer: React.FC<ReportModulesRendererProps> = ({
                     </div>
 
                     {filteredPersonaMetrics.length > 0 ? (
-                      <PersonaComparisonChart
-                        personas={filteredPersonaMetrics}
-                        activePersona={personaFilter}
-                        onSelectPersona={(role) =>
-                          setPersonaFilter((prev) => (prev === role ? 'ALL' : role))
-                        }
-                      />
+                      <PersonaComparisonChart personas={filteredPersonaMetrics} />
                     ) : (
                       <div className="p-6 text-center text-sm text-slate-400 border border-dashed border-slate-200 rounded-xl">
                         当前筛选条件下无对应买家人设数据。
