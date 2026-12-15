@@ -1,0 +1,6 @@
+{
+  "name": "GEO 客户交付报告系统",
+  "description": "面向代运营正式交付、销售售前诊断与客户自助引流的 GEO 分层报告与数据治理工作台。",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

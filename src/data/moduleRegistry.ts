@@ -1,0 +1,267 @@
+import type { AnalysisDomainDefinition, OverseasPlatformId, BuyerPersonaRole } from '../types/geo';
+
+export const OVERSEAS_PLATFORMS: { id: OverseasPlatformId; label: string; note: string }[] = [
+  { id: 'chatgpt', label: 'ChatGPT', note: '海外主流对话式检索入口' },
+  { id: 'gemini', label: 'Gemini', note: 'Google 生态海外多模态问答' },
+  { id: 'perplexity', label: 'Perplexity', note: '高信源引用透明度的海外 AI 搜索' },
+  { id: 'google_ai', label: 'Google AI Overview', note: 'Google 海外搜索 AI 摘要入口' },
+];
+
+export const UNIVERSAL_BUYER_PERSONAS: {
+  role: BuyerPersonaRole;
+  focus: string;
+  typicalStage: string;
+}[] = [
+  { role: '技术负责人', focus: '精度指标、工艺兼容性、测试标准与工程验证', typicalStage: '方案评估' },
+  { role: '采购负责人', focus: '交期稳定性、资质认证、供应链安全与商务条款', typicalStage: '供应商筛选' },
+  { role: '生产负责人', focus: '设备稼动率、停机风险、产线集成与现场培训', typicalStage: '方案评估' },
+  { role: '运营负责人', focus: '售后响应时效、备件本地化与长期运维体系', typicalStage: '供应商筛选' },
+  { role: '财务负责人', focus: 'TCO 总拥有成本、投资回报周期与维护预算', typicalStage: '采购决策' },
+  { role: '企业管理者', focus: '品牌行业地位、标杆案例与长期战略合作风险', typicalStage: '认知探索' },
+];
+
+export const ANALYSIS_DOMAINS: AnalysisDomainDefinition[] = [
+  {
+    id: 'overview',
+    index: '01',
+    name: '监测概况',
+    summary: '固定品牌范围、单一数据源、海外平台、采样次数与数据质量说明，确保交付可追溯。',
+    subModules: [
+      {
+        id: 'overview.scope',
+        domainId: 'overview',
+        name: '监测范围与数据批次声明',
+        description: '展示品牌、目标市场/语言、数据源类型、时间窗、海外平台名单与数据版本。',
+        dataDependency: 'DataBatch 元数据快照',
+        metricDefinition: '锁定批次 ID 与数据版本；后续 Agent 更新不回写已交付报告。',
+        applicableTiers: ['CLIENT_BASIC', 'SALES_MID', 'OPS_DEEP'],
+        minSampleCount: 1,
+        defaultEnabledFor: ['CLIENT_BASIC', 'SALES_MID', 'OPS_DEEP'],
+      },
+      {
+        id: 'overview.quality',
+        domainId: 'overview',
+        name: '采样质量与可信度口径',
+        description: '说明采样重复次数、有效回答率及测量等级（单次快照 / 趋势级 / 决策级）。',
+        dataDependency: '有效回答数 ÷ 计划采集调用数',
+        metricDefinition: '参考 IAB 框架区分单次快照、趋势级与决策级；单次采样明确不做周期趋势推断。',
+        applicableTiers: ['CLIENT_BASIC', 'SALES_MID', 'OPS_DEEP'],
+        minSampleCount: 1,
+        defaultEnabledFor: ['CLIENT_BASIC', 'SALES_MID', 'OPS_DEEP'],
+      },
+    ],
+  },
+  {
+    id: 'brand_performance',
+    index: '02',
+    name: '品牌表现',
+    summary: '复用 GEO Agent 核心指标口径，量化品牌在海外 AI 回答中的曝光、推荐、位次与官网引用。',
+    subModules: [
+      {
+        id: 'brand.core_metrics',
+        domainId: 'brand_performance',
+        name: '核心可见性指标总览',
+        description: '品牌提及率、推荐率、平均位次（Rank）、Top1/Top3/Top5 及官网引用率。',
+        dataDependency: '全量有效 AI 回答样本',
+        metricDefinition: '复用 GEO Agent 公式：同一回答多次提及只计一次，Rank 越小越靠前。',
+        applicableTiers: ['CLIENT_BASIC', 'SALES_MID', 'OPS_DEEP'],
+        minSampleCount: 5,
+        defaultEnabledFor: ['CLIENT_BASIC', 'SALES_MID', 'OPS_DEEP'],
+      },
+      {
+        id: 'brand.period_trend',
+        domainId: 'brand_performance',
+        name: '可比周期趋势变化',
+        description: '展示具备历史可比监测周期时的提及率、推荐率、SOV 与官网引用走势。',
+        dataDependency: '至少 2 个同口径历史监测周期',
+        metricDefinition: '单次采集无历史可比数据时自动禁用，绝不伪造趋势曲线。',
+        applicableTiers: ['OPS_DEEP'],
+        requiresHistory: true,
+        minSampleCount: 20,
+        defaultEnabledFor: ['OPS_DEEP'],
+      },
+    ],
+  },
+  {
+    id: 'platform_persona',
+    index: '03',
+    name: '平台与人设',
+    summary: '拆解海外各 AI 平台的表现差异，以及六类通用买家人设和采购阶段中的品牌覆盖。',
+    subModules: [
+      {
+        id: 'platform.breakdown',
+        domainId: 'platform_persona',
+        name: '海外 AI 平台差异对比',
+        description: '对比 ChatGPT、Gemini、Perplexity、Google AI Overview 的提及、推荐与官网引用表现。',
+        dataDependency: '按海外 AI 平台分组的有效回答',
+        metricDefinition: '仅涵盖已支持的海外平台，不拆网页版/手机版。',
+        applicableTiers: ['SALES_MID', 'OPS_DEEP'],
+        minSampleCount: 8,
+        defaultEnabledFor: ['SALES_MID', 'OPS_DEEP'],
+      },
+      {
+        id: 'persona.matrix',
+        domainId: 'platform_persona',
+        name: '六类买家人设与采购阶段矩阵',
+        description: '评估技术、采购、生产、运营、财务与企业管理者六类角色下的可见性与缺口。',
+        dataDependency: '问题与六类人设及采购阶段映射',
+        metricDefinition: '样本数不足的人设自动标为“样本不足，暂不出具确定结论”。',
+        applicableTiers: ['SALES_MID', 'OPS_DEEP'],
+        minSampleCount: 10,
+        defaultEnabledFor: ['SALES_MID', 'OPS_DEEP'],
+      },
+    ],
+  },
+  {
+    id: 'questions_keywords',
+    index: '04',
+    name: '问题与回答明细',
+    summary: '按监测提问统一呈现买家人设、采购阶段、核心关键词与各海外 AI 平台原始回答明细。',
+    subModules: [
+      {
+        id: 'questions.heat_overview',
+        domainId: 'questions_keywords',
+        name: '监测问题结构与人设覆盖',
+        description: '展示问题分类、核心关键词、买家人设、采购阶段与核心关注点。',
+        dataDependency: '监测题库元信息快照',
+        metricDefinition: '按提问与买家人设/采购阶段映射呈现，不展示未经核实的热度估分。',
+        applicableTiers: ['SALES_MID', 'OPS_DEEP'],
+        minSampleCount: 5,
+        defaultEnabledFor: ['SALES_MID', 'OPS_DEEP'],
+      },
+      {
+        id: 'questions.answer_details',
+        domainId: 'questions_keywords',
+        name: 'AI 平台回答明细与算法字段溯源',
+        description: '在同一视图下展开每道提问对应的各 AI 平台回答摘录、位次、引用与完整算法字段。',
+        dataDependency: 'RawAnswerEvidence 原始采集快照',
+        metricDefinition: '只读锁定原始采集结果，运营与销售均不可改写原始回答与命中数字。',
+        applicableTiers: ['CLIENT_BASIC', 'SALES_MID', 'OPS_DEEP'],
+        minSampleCount: 1,
+        defaultEnabledFor: ['CLIENT_BASIC', 'SALES_MID', 'OPS_DEEP'],
+      },
+    ],
+  },
+  {
+    id: 'competitors',
+    index: '05',
+    name: '竞品表现',
+    summary: '在同批监测问题与同时间窗下，对比本品与核心竞品的声量份额（SOV）、推荐率与位次差距。',
+    subModules: [
+      {
+        id: 'competitors.benchmark',
+        domainId: 'competitors',
+        name: '竞品提及、SOV 与位次对标',
+        description: '对比本品与已校准竞品的提及率、推荐率、SOV 及平均位次。',
+        dataDependency: '已校准竞品名单 + 同批回答文本',
+        metricDefinition: '本品 SOV = 提及本品回答数 ÷（本品 + 已维护竞品提及总数）× 100%。',
+        applicableTiers: ['SALES_MID', 'OPS_DEEP'],
+        requiresCompetitors: true,
+        minSampleCount: 8,
+        defaultEnabledFor: ['SALES_MID', 'OPS_DEEP'],
+      },
+    ],
+  },
+  {
+    id: 'sources_evidence',
+    index: '06',
+    name: '信源与证据',
+    summary: '剖析 AI 回答优先引用的官网页面与外部第三方域名，建立可追溯的内容证据链。',
+    subModules: [
+      {
+        id: 'sources.domain_ranking',
+        domainId: 'sources_evidence',
+        name: '官网与外部信源域名追踪',
+        description: '统计品牌官网、行业媒体、技术社区与竞品官网的引用频次与代表页面 URL。',
+        dataDependency: 'AI 回答引用链接解析快照',
+        metricDefinition: '按引用次数降序展示，并关联触发该引用的原始问题。',
+        applicableTiers: ['SALES_MID', 'OPS_DEEP'],
+        minSampleCount: 6,
+        defaultEnabledFor: ['SALES_MID', 'OPS_DEEP'],
+      },
+    ],
+  },
+  {
+    id: 'sentiment',
+    index: '07',
+    name: '舆情表现',
+    summary: '不止步于正负面分数，下钻至正负面关键词、命中次数、类型及原始回答，并区分事实判断与主观评价。',
+    subModules: [
+      {
+        id: 'sentiment.keywords_evidence',
+        domainId: 'sentiment',
+        name: '正负面关键词、类型与原文回溯',
+        description: '展示高频正负面关键词、命中次数、归属类型，并可一键回溯至原始问题与 AI 回答。',
+        dataDependency: '品牌提及回答的细粒度语义标注',
+        metricDefinition: '每条关键词统计均可回查原始回答；样本不足时不下定论。',
+        applicableTiers: ['CLIENT_BASIC', 'SALES_MID', 'OPS_DEEP'],
+        minSampleCount: 5,
+        defaultEnabledFor: ['CLIENT_BASIC', 'SALES_MID', 'OPS_DEEP'],
+      },
+      {
+        id: 'sentiment.fact_vs_opinion',
+        domainId: 'sentiment',
+        name: '事实判断 vs 主观评价分级核查',
+        description: '严格区分可核验事实陈述与主观评价；按知识库状态分级呈现核查口径。',
+        dataDependency: '企业知识库（深度版）/ 官网公开信息（中阶版）',
+        metricDefinition: '基础版不判定事实正误；中阶版仅标“与官网表述存在差异（待核实）”；深度版依据知识库精确核验。',
+        applicableTiers: ['SALES_MID', 'OPS_DEEP'],
+        minSampleCount: 8,
+        defaultEnabledFor: ['SALES_MID', 'OPS_DEEP'],
+      },
+    ],
+  },
+  {
+    id: 'service_delivery',
+    index: '08',
+    name: '诊断结论与优化重点',
+    summary: '承载经运营确认的诊断结论、归因拆解、P0/P1/P2 本期优化重点及下阶段排期。',
+    subModules: [
+      {
+        id: 'delivery.ops_conclusion',
+        domainId: 'service_delivery',
+        name: '运营确认结论与问题归因',
+        description: '在只读采集数据之上，输出经负责运营确认的核心判断与根因拆解。',
+        dataDependency: '运营人工审核确认',
+        metricDefinition: '正式交付前必须由负责运营确认；结论改写不得改动原始指标数字。',
+        applicableTiers: ['OPS_DEEP'],
+        minSampleCount: 1,
+        defaultEnabledFor: ['OPS_DEEP'],
+      },
+      {
+        id: 'delivery.work_and_plan',
+        domainId: 'service_delivery',
+        name: '本期优化重点与下一步建议',
+        description: '按 P0/P1/P2 优先级列出定位到人设、阶段与平台的优化重点及 Agent 建议执行方法。',
+        dataDependency: 'GEO Agent 诊断缺口与运营确认',
+        metricDefinition: '结合本批次真实监测缺口生成具体可落地建议，并附下一阶段推进排期。',
+        applicableTiers: ['SALES_MID', 'OPS_DEEP'],
+        minSampleCount: 1,
+        defaultEnabledFor: ['SALES_MID', 'OPS_DEEP'],
+      },
+    ],
+  },
+];
+
+export const ALL_SUBMODULES = ANALYSIS_DOMAINS.flatMap((d) => d.subModules);
+
+export const REPORT_TIER_META = {
+  CLIENT_BASIC: {
+    label: '客户基础报告',
+    shortLabel: '基础版',
+    audience: '客户自助了解 + 引流转化',
+    samplingRule: '轻量 5 题 · 固定 1 次单次采集（强制 7 天缓存防刷）',
+  },
+  SALES_MID: {
+    label: '销售中阶报告',
+    shortLabel: '中阶版',
+    audience: '潜客售前沟通（对外可读，建议保持克制）',
+    samplingRule: '标准题库 · 固定 1 次单次采集（优先命中 7 天缓存）',
+  },
+  OPS_DEEP: {
+    label: '代运营深度报告',
+    shortLabel: '深度版',
+    audience: '正式服务客户交付（含运营确认结论与工作排期）',
+    samplingRule: '复用 Agent 周期数据 或 内部 Token 新采集（按权限 1～30 次）',
+  },
+} as const;
